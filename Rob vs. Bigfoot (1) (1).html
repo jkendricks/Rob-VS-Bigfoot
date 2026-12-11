@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rob vs. Bigfoot</title>
+<meta name="claude:search" content="A top-down dungeon crawler set in a dark forest at night. You play Rob, an old rugged hunter with a lantern, bear traps and a net, tracking down Bigfoot across three procedurally generated nights. Playable with keyboard or touch buttons. Similar to a roguelike or Zelda-style lantern game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Special+Elite&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0a100d;--panel:#16201a;--ink:#e4dcc4;--dim:#8a9a86;--amber:#e8a93c;--blood:#b8412f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Special Elite","Courier New",monospace;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+#app{max-width:480px;margin:0 auto;padding:8px;position:relative}
+#hud{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;font-size:14px;padding:4px 2px}
+#hud b{color:var(--amber);font-weight:normal}
+#bS{padding:0 8px;height:24px;font-size:15px;border-radius:6px;line-height:1}
+#msg{min-height:2.6em;font-size:14px;color:var(--dim);padding:2px 2px 6px;line-height:1.3}
+canvas{display:block;width:100%;background:#000;border:2px solid var(--panel);image-rendering:pixelated}
+#ctl{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+#dpad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:4px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:2px solid #2c3d31;border-radius:10px;font-size:20px}
+button:active{background:#2c3d31}
+button:focus-visible{outline:3px solid var(--amber)}
+#acts{display:flex;flex-direction:column;gap:10px}
+#acts button{width:110px;height:52px;font-size:15px}
+#ov{position:absolute;inset:0;background:rgba(6,10,8,.93);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:28px;gap:14px}
+#ov h1{margin:0;font-size:30px;color:var(--amber);font-weight:normal;line-height:1.1}
+#ov p{margin:0;line-height:1.45;max-width:30ch}
+#ov button{padding:12px 28px;font-size:18px;background:var(--amber);color:#1a1205;border-color:var(--amber)}
+.hide{display:none!important}
+.sc{font-size:20px}.sc b{color:var(--amber);font-weight:normal}
+.hs{list-style:none;margin:0;padding:0;font-size:14px;text-align:left}.hs li{padding:2px 0;color:var(--dim)}.hs li.me{color:var(--amber)}
+.hs b{font-weight:normal;color:var(--ink);letter-spacing:2px}.hs li.me b{color:var(--amber)}
+.ini{display:flex;gap:14px;justify-content:center}.sl{display:flex;flex-direction:column;align-items:center;gap:6px}
+.sl span{font-size:40px;color:var(--amber);line-height:1;padding:0 4px}.sl.on span{border-bottom:3px solid var(--amber)}
+#ov .sl button{padding:0;width:52px;height:40px;font-size:16px;background:var(--panel);color:var(--ink);border-color:#2c3d31}
+</style>
+</head>
+<body>
+<div id="app">
+ <div id="hud"><span>Night <b id="hN">1</b>/10</span><span>Lives <b id="hL">3</b></span><span>Score <b id="hS">0</b></span><button id="bS" aria-label="Toggle music">♪</button><span>Health <b id="hH"></b></span><span>Oil <b id="hO"></b></span><span>Traps <b id="hT"></b></span><span>Nets <b id="hE"></b></span><span id="hB" class="hide">Boss <b id="hBv"></b></span></div>
+ <div id="msg"></div>
+ <canvas id="c"></canvas>
+ <div id="ctl">
+  <div id="dpad">
+   <span></span><button data-d="0,-1" aria-label="Up">▲</button><span></span>
+   <button data-d="-1,0" aria-label="Left">◀</button><span></span><button data-d="1,0" aria-label="Right">▶</button>
+   <span></span><button data-d="0,1" aria-label="Down">▼</button><span></span>
+  </div>
+  <div id="acts"><button id="bT">Set trap</button><button id="bE">Throw net</button><button id="bM">Map</button></div>
+ </div>
+ <div id="ov"><h1>Rob vs. Bigfoot</h1><p>Rob Hollis is 71 and has chased the same shadow through these woods since '78. Tonight he brought a lantern, a net and a few bear traps.</p><p>Set traps in the trails. When Bigfoot is stuck, get close and throw the net. Watch for wolves, skunks, drifting wisps and, later on, bears.</p><div id="hsb"></div><button id="go">Enter the woods</button></div>
+</div>
+<script>
+const W=40,H=34,VW=13,VH=15;
+const cv=document.getElementById('c'),cx=cv.getContext('2d');
+const fog=document.createElement('canvas'),fx=fog.getContext('2d');
+let ts=28;
+function size(){ts=Math.floor(Math.min(innerWidth-20,460)/VW);cv.width=fog.width=VW*ts;cv.height=fog.height=VH*ts}
+size();addEventListener('resize',size);
+const $=id=>document.getElementById(id);
+const rnd=n=>Math.floor(Math.random()*n);
+let score=0,lives=3,cpNight=1,cpScore=0,mud=[],nightT=0,seen,bigMap=false,map,rooms,P,bf,wolves,items,trapsOn,night=1,msg='',msgT=0,state='menu',held=null,pnext=0,lastHint=0,tick=0;
+
+function gen(){
+ map=Array.from({length:H},()=>Array(W).fill(1));rooms=[];
+ for(let i=0;i<60&&rooms.length<9;i++){
+  const w=4+rnd(5),h=4+rnd(4),x=1+rnd(W-w-2),y=1+rnd(H-h-2);
+  if(rooms.some(r=>x<r.x+r.w+2&&x+w+2>r.x&&y<r.y+r.h+2&&y+h+2>r.y))continue;
+  rooms.push({x,y,w,h,cx:x+(w>>1),cy:y+(h>>1)});
+  for(let j=y;j<y+h;j++)for(let k=x;k<x+w;k++)map[j][k]=0;
+ }
+ for(let i=1;i<rooms.length;i++){
+  let a=rooms[i-1],b=rooms[i],x=a.cx,y=a.cy;
+  while(x!=b.cx){map[y][x]=0;x+=Math.sign(b.cx-x)}
+  while(y!=b.cy){map[y][x]=0;y+=Math.sign(b.cy-y)}
+ }
+ const s=rooms[0],f=rooms[rooms.length-1];
+ P={x:s.cx,y:s.cy,fx:0,fy:1,hp:5,oil:P?P.oil:100,traps:P?P.traps:3,nets:P?P.nets:3,hit:0};
+ if(night==1)P={...P,oil:100,traps:3,nets:3};
+ bf={x:f.cx,y:f.cy,stuck:0,next:0,hit:0,dx:1,dy:0,boss:!!BOSSES[night],...(BOSSES[night]||DEFB),mode:'flee',modeT:performance.now()+3000};
+ P.traps=Math.max(P.traps,2);P.nets=Math.max(P.nets,2);
+ if(bf.boss){P.nets=Math.max(P.nets,bf.hp+2);P.traps=Math.max(P.traps,4)}
+ if(night>1&&night==site().from)P.oil=100;
+ wolves=[];
+ const mk=(k,hp)=>{const r=rooms[1+rnd(rooms.length-2)];wolves.push({k,x:r.cx,y:r.cy,hp,next:0,bite:0,stuck:0})};
+ const xs=night-site().from;
+ for(const [k,c] of Object.entries(site().mon))for(let i=0;i<c+(k=='wolf'||k=='bear'?xs:0);i++)mk(k,{wolf:2,skunk:1,wisp:1,bear:4,bat:1}[k]);
+ items=[];trapsOn=[];seen=Array.from({length:H},()=>Array(W).fill(0));
+ mud=Array.from({length:H},()=>Array(W).fill(0));
+ if(site().id=='swamp')for(let i=0;i<70;i++){const r=rooms[rnd(rooms.length)];const x=r.x+rnd(r.w),y=r.y+rnd(r.h);if(map[y][x]==0)mud[y][x]=1}
+ for(let i=0;i<9;i++){const r=rooms[rnd(rooms.length)];const x=r.x+rnd(r.w),y=r.y+rnd(r.h);if(map[y][x]==0)items.push({x,y,t:['oil','oil','jerky','trap','net'][rnd(5)]})}
+}
+function say(t){msg=t;msgT=performance.now()}
+function free(x,y){return x>=0&&y>=0&&x<W&&y<H&&map[y][x]==0}
+function los(a,b,c,d){
+ let dx=Math.abs(c-a),dy=Math.abs(d-b),sx=a<c?1:-1,sy=b<d?1:-1,e=dx-dy;
+ while(a!=c||b!=d){if(map[b][a]==1&&!(a==P.x&&b==P.y))return false;const e2=2*e;if(e2>-dy){e-=dy;a+=sx}if(e2<dx){e+=dx;b+=sy}}
+ return true;
+}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function radius(){return (2.2+3.8*Math.max(P.oil,0)/100)*LM()*((P.blind||0)>performance.now()?.55:1)}
+
+// music: a tiny step sequencer on Web Audio, MIDI-style note numbers
+const mf=n=>440*Math.pow(2,(n-69)/12);
+const SITES=[
+ {id:'forest',name:'Pine Forest',from:1,line:'The Pine Forest. Something big is out there.',mon:{wolf:2,skunk:2,wisp:1,bear:0}},
+ {id:'ridge',name:'Frozen Ridge',from:4,hook:'Something bigger lives on the frozen ridge.',line:'The Frozen Ridge. Snow, wind and a flickering lantern.',mon:{wolf:2,bear:1,wisp:2}},
+ {id:'swamp',name:'Murky Swamp',from:6,hook:'The prints lead down into the bog.',line:'The Murky Swamp. Fog and mud slow Rob down, and wisps drift in the mist.',mon:{wolf:2,skunk:2,wisp:3,bear:1}},
+ {id:'camp',name:'Logging Camp',from:8,hook:'Fresh prints lead to an abandoned logging camp.',line:'The Abandoned Logging Camp. Rotting cabins, and bats in the rafters.',mon:{wolf:2,bear:2,bat:3,skunk:1}},
+ {id:'lair',name:"Bigfoot's Lair",from:10,hook:'The prints end at a cave mouth. This is it.',line:"Bigfoot's Lair. The Elder waits in the dark.",mon:{wolf:3,bear:2,bat:3,wisp:2}}
+];
+const DEFB={name:'Bigfoot',hp:1,cb:'#3b2616',cs:'#5a4a3a',ce:'#d83a2a'};
+const BOSSES={
+ 3:{name:'The Alpha',hp:3,cb:'#3b2616',cs:'#5a4a3a',ce:'#d83a2a'},
+ 5:{name:'The Yeti',hp:4,cb:'#dfe9f2',cs:'#a8b8c8',ce:'#46c8ff'},
+ 7:{name:'The Bog Beast',hp:4,cb:'#3d4a24',cs:'#6a7a44',ce:'#e8e03a'},
+ 9:{name:'Big Paul',hp:5,cb:'#2e2e34',cs:'#55555e',ce:'#ff8a2a'},
+ 10:{name:'The Elder',hp:6,cb:'#1a1020',cs:'#44344c',ce:'#ffffff'}
+};
+const TH={
+ forest:{g1:'#25301f',g2:'#1d2a19',fl:'#34462a',w:'#0f1a12',t1:'#1c3a26',t2:'#17301f',s:'pine',m1:'#16301f',m2:'#7a8657'},
+ ridge:{g1:'#2e4258',g2:'#283a4f',fl:'#cfe0ee',w:'#16222e',t1:'#3f6078',t2:'#35546a',s:'snowpine',m1:'#2a4a5e',m2:'#a9bfd0'},
+ swamp:{g1:'#26301e',g2:'#202a1c',fl:'#4a5a2a',w:'#10170e',t1:'#2c3a22',t2:'#222e1a',s:'pine',m1:'#1e2a1a',m2:'#6b7a4a'},
+ camp:{g1:'#3a2f22',g2:'#322a1f',fl:'#5a4630',w:'#2a1e14',t1:'#6a4a2a',t2:'#583c22',s:'log',m1:'#3a2a1c',m2:'#a08a5a'},
+ lair:{g1:'#2a2a30',g2:'#232329',fl:'#4a4a55',w:'#15151a',t1:'#4a4a55',t2:'#3a3a44',s:'rock',m1:'#26262e',m2:'#8a8a9a'}
+};
+function site(n){n=n||night;let s=SITES[0];for(const x of SITES)if(n>=x.from)s=x;return s}
+function LM(){const i=site().id;return i=='ridge'?.8+.2*Math.sin(performance.now()/2200):i=='swamp'?.82:i=='camp'?.92:i=='lair'?.85:1}
+function wallT(X,Y,u,h,T){
+ const c=h%3?T.t1:T.t2;
+ if(T.s=='log'){cx.fillStyle=c;cx.fillRect(X+u*.5,Y+u*.5,u*11,u*11);cx.fillStyle='#2a1c10';for(let i=0;i<4;i++)cx.fillRect(X+u*.5,Y+u*(3+i*2.6),u*11,u*.5);cx.fillStyle='#8a6a40';cx.fillRect(X+u*.5,Y+u*.5,u*11,u*.7)}
+ else if(T.s=='rock'){cx.fillStyle=c;cx.beginPath();cx.moveTo(X+u*.5,Y+u*12);cx.lineTo(X+u*2.5,Y+u*3);cx.lineTo(X+u*5,Y+u*6);cx.lineTo(X+u*7,Y+u*.8);cx.lineTo(X+u*9.5,Y+u*5);cx.lineTo(X+u*11.5,Y+u*12);cx.fill();cx.fillStyle='rgba(255,255,255,.08)';cx.fillRect(X+u*6.5,Y+u*1.5,u*1,u*8)}
+ else pine(X,Y,u,c);
+}
+const TR={
+ forest:{bpm:84,bt:'triangle',bv:.5,lt:'square',lv:.09,bass:[45,0,45,0,45,0,48,0,43,0,43,0,43,0,47,0],lead:[0,0,76,0,0,0,72,0,0,0,71,0,74,0,0,0]},
+ ridge:{bpm:96,bt:'triangle',bv:.5,lt:'sine',lv:.28,bass:[38,0,0,0,41,0,0,0,36,0,0,0,40,0,0,0],lead:[74,0,77,0,81,0,77,0,72,0,76,0,79,0,76,0]},
+ swamp:{bpm:70,bt:'triangle',bv:.5,lt:'sine',lv:.3,bass:[43,0,0,43,0,0,46,0,41,0,0,41,0,0,44,0],lead:[0,0,0,0,70,0,0,0,0,0,67,0,0,0,0,0]},
+ camp:{bpm:100,bt:'triangle',bv:.5,lt:'square',lv:.08,bass:[43,0,50,0,43,0,50,0,41,0,48,0,41,0,48,0],lead:[67,0,0,70,0,0,74,0,0,72,0,0,70,0,0,0]},
+ boss:{bpm:132,bt:'sawtooth',bv:.22,lt:'square',lv:.1,bass:[40,40,0,40,40,0,41,0,40,40,0,40,43,0,46,45],lead:[0,0,0,0,64,0,0,0,0,0,0,0,63,0,59,0]}
+};
+let ac=null,master=null,cur='forest',mstep=0,nextT=0,mtimer=null,muted=false;
+function note(f,t,dur,type,vol){
+ const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+ o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05);
+}
+function sched(){
+ const t=TR[cur],dur=60/t.bpm/2;
+ while(nextT<ac.currentTime+.3){
+  const i=mstep%16;
+  if(t.bass[i])note(mf(t.bass[i]),nextT,dur*1.8,t.bt,t.bv);
+  if(t.lead[i])note(mf(t.lead[i]),nextT,dur*2.6,t.lt,t.lv);
+  nextT+=dur;mstep++;
+ }
+}
+function musicStart(){
+ try{
+  if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C();master=ac.createGain();master.gain.value=muted?0:.16;master.connect(ac.destination)}
+  if(ac.state=='suspended')ac.resume();
+  if(!mtimer){nextT=ac.currentTime+.1;mstep=0;mtimer=setInterval(sched,100)}
+ }catch(e){}
+}
+function musicStop(){clearInterval(mtimer);mtimer=null}
+function setTrack(n){cur=BOSSES[n]?'boss':site(n).id;if(!TR[cur])cur='forest';mstep=0}
+document.addEventListener('visibilitychange',()=>{if(!ac)return;if(document.hidden)ac.suspend();else if(!muted)ac.resume()});
+function start(n){night=n;if(n==1){score=0;lives=3}gen();nightT=performance.now();if(n==site(n).from){cpNight=n;cpScore=score}setTrack(n);musicStart();state='play';$('ov').classList.add('hide');say(BOSSES[n]?'Night '+n+'. '+BOSSES[n].name+' is waiting. Get ready.':n==site(n).from?site(n).line:'Night '+n+'. Something big is out there.')}
+$('go').onclick=()=>{P=null;start(1)};
+
+function trapAt(x,y){return trapsOn.find(t=>t.x==x&&t.y==y&&!t.used)}
+function stepMonster(m,dx,dy,isBf){
+ if(!free(m.x+dx,m.y+dy))return false;
+ if(m.x+dx==P.x&&m.y+dy==P.y)return false;
+ if(!isBf&&(m.x+dx==bf.x&&m.y+dy==bf.y))return false;
+ m.x+=dx;m.y+=dy;
+ const t=trapAt(m.x,m.y);
+ if(t){t.used=true;m.stuck=performance.now()+(isBf?(m.boss?4000:5000):4000);if(isBf){addScore(100);say('SNAP! Bigfoot is stuck. Get close and throw the net!')}}
+ return true;
+}
+const DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
+function update(now){
+ // player
+ if(held&&now>=pnext){
+  const [dx,dy]=held;P.fx=dx;P.fy=dy;
+  const tx=P.x+dx,ty=P.y+dy;
+  const w=wolves.find(w=>w.x==tx&&w.y==ty);
+  if(w){w.hp--;w.stuck=now+500;if(w.hp<=0){wolves=wolves.filter(q=>q!==w);addScore({wolf:50,skunk:25,bear:150,wisp:25,bat:30}[w.k]);say('Rob cracks the '+w.k+' with his cane.')}else say('Thwack!')}
+  else if(free(tx,ty)&&!(tx==bf.x&&ty==bf.y)){
+   P.x=tx;P.y=ty;
+   const i=items.findIndex(q=>q.x==tx&&q.y==ty);
+   if(i>=0){const q=items.splice(i,1)[0];
+    if(q.t=='oil'){P.oil=Math.min(100,P.oil+40);say('Lantern oil. The light grows.')}
+    if(q.t=='jerky'){P.hp=Math.min(5,P.hp+2);say('Venison jerky. Tough, like Rob.')}
+    if(q.t=='trap'){P.traps++;say('Found a bear trap.')}
+    if(q.t=='net'){P.nets++;say('A spare net.')}}
+  }
+  pnext=now+(mud[P.y][P.x]?280:125);
+ }
+ P.oil-=0.011*16;
+ // bigfoot
+ if(bf.stuck&&now>bf.stuck)bf.stuck=0;
+ if(!bf.stuck&&now>=bf.next){
+  const d=dist(bf,P);
+  if(bf.boss&&now>bf.modeT){bf.mode=bf.mode=='flee'?'charge':'flee';bf.modeT=now+(bf.mode=='charge'?4500:3500);if(bf.mode=='charge')roar()}
+  if(bf.boss&&bf.mode=='charge'&&d<12){
+   if(d<=1.5){if(now>bf.hit){P.hp-=2;bf.hit=now+1200;say(bf.name+' pounds Rob to the ground!')}}
+   else{const dx=P.x-bf.x,dy=P.y-bf.y;const o=Math.abs(dx)>Math.abs(dy)?[[Math.sign(dx),0],[0,Math.sign(dy)]]:[[0,Math.sign(dy)],[Math.sign(dx),0]];for(const q of o){if((q[0]||q[1])&&stepMonster(bf,q[0],q[1],true))break}}
+  }else if(d<=6&&los(bf.x,bf.y,P.x,P.y)){
+   let best=null,bd=d;
+   for(const [dx,dy] of DIRS.sort(()=>Math.random()-.5)){
+    if(!free(bf.x+dx,bf.y+dy)||(bf.x+dx==P.x&&bf.y+dy==P.y))continue;
+    const nd=Math.hypot(bf.x+dx-P.x,bf.y+dy-P.y);
+    if(nd>bd||(Math.random()<.15&&!best)){bd=nd;best=[dx,dy]}
+   }
+   if(best)stepMonster(bf,best[0],best[1],true);
+   else if(d<=1.5&&now>bf.hit){P.hp--;bf.hit=now+1100;say('Cornered, Bigfoot swats Rob!')}
+  }else{
+   if(!free(bf.x+bf.dx,bf.y+bf.dy)||Math.random()<.2){const r=DIRS[rnd(4)];bf.dx=r[0];bf.dy=r[1]}
+   stepMonster(bf,bf.dx,bf.dy,true);
+  }
+  bf.next=now+(bf.boss?150:170);
+ }
+ // wolves
+ for(const w of wolves){
+  if(now<w.stuck||now<w.next)continue;
+  const d=dist(w,P);if(w.k=='wisp'){wispStep(w,d,now);continue}
+  if(w.k=='bat'&&d>1.1&&Math.random()<.6){const r=DIRS[rnd(4)];stepMonster(w,r[0],r[1],false);w.next=now+190;continue}
+  if(d<=1.1){if(now>w.bite)hitP(w,now)}
+  else if(d<9){
+   const dx=P.x-w.x,dy=P.y-w.y;
+   const opts=Math.abs(dx)>Math.abs(dy)?[[Math.sign(dx),0],[0,Math.sign(dy)]]:[[0,Math.sign(dy)],[Math.sign(dx),0]];
+   for(const o of opts){if((o[0]||o[1])&&stepMonster(w,o[0],o[1],false))break}
+  }else{const r=DIRS[rnd(4)];stepMonster(w,r[0],r[1],false)}
+  w.next=now+({skunk:400,bear:340,bat:190}[w.k]||230);
+ }
+ wolves=wolves.filter(q=>!q.dead);
+ // hint
+ if(now-lastHint>7000&&now-msgT>3500){
+  lastHint=now;
+  const dx=bf.x-P.x,dy=bf.y-P.y,d=Math.hypot(dx,dy);
+  const ns=dy<-2?'north':dy>2?'south':'',ew=dx>2?'east':dx<-2?'west':'';
+  const dir=(ns+(ns&&ew?'-':'')+ew)||'right nearby';
+  say(d<8?'Branches snap very close, to the '+dir+'.':d<18?'You hear heavy steps to the '+dir+'.':'A faint howl drifts in from the '+dir+'.');
+ }
+ if(P.hp<=0){state='over';lives--;
+  if(lives>0)over('Rob goes down','The woods win this round, but Rob is not done yet. Lives left: '+lives+'.','Back to '+site(cpNight).name,()=>{score=cpScore;start(cpNight)});
+  else over('Rob goes down','The forest keeps its secrets. Bigfoot gets away. Again.','Try again',()=>{P=null;start(1)},'lose')}
+}
+function throwNet(){
+ if(state!='play')return;
+ if(P.nets<=0){say('Out of nets.');return}
+ const d=Math.max(Math.abs(bf.x-P.x),Math.abs(bf.y-P.y));
+ if(d>2){say('Too far. Bigfoot has to be within two steps.');return}
+ P.nets--;
+ if(bf.boss&&(bf.stuck||Math.random()<.1)){
+  bf.hp--;bf.stuck=0;addScore(300);
+  if(bf.hp>0){bf.mode='charge';bf.modeT=performance.now()+4500;roar();say(bf.name+' tears free of the net and roars! '+bf.hp+' more to go.');return}
+ }
+ if(bf.boss&&bf.hp>0){say('The net sails wide. Wait until the boss is stuck.');return}
+ if(bf.stuck||bf.boss||Math.random()<.2){
+  const b=nightBonus();
+  if(night>=10)over('Bigfoot is yours','The Elder is finally tangled for good. Rob has his proof, and the whole forest knows it. Nobody will believe him anyway. Night bonus: '+b+'.','Play again',()=>{P=null;start(1)},'win');
+  else if(site(night+1)!==site(night))over(site().name+' cleared','Rob ties off the net on '+bf.name+'. '+site(night+1).hook+' Night bonus: '+b+'.','Follow the tracks',()=>start(night+1));
+  else over('Night '+night+' complete','Rob ties off the net... and Bigfoot slips free before dawn. He is back out there tomorrow, angrier. Night bonus: '+b+'.','Next night',()=>start(night+1));
+  state='won';
+ }else say('The net sails wide. Wait until he is stuck.');
+}
+function setTrap(){
+ if(state!='play')return;
+ if(P.traps<=0){say('No traps left.');return}
+ if(trapAt(P.x,P.y)){return}
+ P.traps--;trapsOn.push({x:P.x,y:P.y,used:false});say('Trap set. Now herd him toward it.');
+}
+function addScore(n){score+=n}
+const L='ABCDEFGHIJKLMNOPQRSTUVWXYZ';let ini=[0,0,0],ent=null;
+function qualifies(){const a=loadScores();return score>0&&(a.length<5||score>a[a.length-1].s)}
+function entry(t,p,b,fn,kind){
+ const o=$('ov');ent={pos:0};
+ const head='<h1>'+t+'</h1><p>'+p+'</p><p class="sc">Score <b>'+score+'</b> &mdash; top five!</p>';
+ ent.render=()=>{
+  o.innerHTML=head+'<div>Enter your initials</div><div class="ini">'+ini.map((c,i)=>'<div class="sl'+(i==ent.pos?' on':'')+'"><button data-i="'+i+'" data-v="1" aria-label="Next letter">&#9650;</button><span>'+L[c]+'</span><button data-i="'+i+'" data-v="-1" aria-label="Previous letter">&#9660;</button></div>').join('')+'</div><button id="nx">Save score</button>';
+  o.classList.remove('hide');
+  o.querySelectorAll('.sl button').forEach(x=>x.onclick=()=>{const i=+x.dataset.i;ini[i]=(ini[i]+ +x.dataset.v+26)%26;ent.pos=i;ent.render()});
+  $('nx').onclick=ent.confirm;
+ };
+ ent.confirm=()=>{
+  if(!ent)return;ent=null;
+  const rank=saveScore(kind,ini.map(c=>L[c]).join(''));
+  o.innerHTML='<h1>'+t+'</h1><p>'+p+'</p><p class="sc">Score <b>'+score+'</b>'+(rank==0?' &mdash; new best!':'')+'</p>'+board(rank)+'<button id="nx">'+b+'</button>';
+  $('nx').onclick=fn;
+ };
+ ent.render();
+}
+function nightBonus(){const secs=(performance.now()-nightT)/1000;const b=1000+P.hp*100+Math.round(Math.max(0,P.oil))*3+Math.max(0,Math.round(300-secs))*5;score+=b;return b}
+const HK='walt-bigfoot-scores';
+function loadScores(){try{const a=JSON.parse(localStorage.getItem(HK));return Array.isArray(a)?a:[]}catch(e){return []}}
+function saveScore(kind,name){
+ const a=loadScores();const e={s:score,n:night,k:kind,i:name||'???'};a.push(e);a.sort((x,y)=>y.s-x.s);
+ const top=a.slice(0,5);try{localStorage.setItem(HK,JSON.stringify(top))}catch(err){}
+ return top.indexOf(e);
+}
+function board(rank){
+ const a=loadScores();if(!a.length)return '';
+ return '<div style="width:100%;max-width:300px"><div style="color:var(--amber);margin-bottom:4px">Best hunts</div><ol class="hs">'+a.map((e,i)=>'<li class="'+(i==rank?'me':'')+'">'+(i+1)+'. <b>'+(e.i||'???')+'</b> '+e.s+' &mdash; '+(e.k=='win'?'Beat both bosses':'Fell on night '+e.n)+'</li>').join('')+'</ol></div>';
+}
+function over(t,p,b,fn,kind){
+ if(kind)musicStop();
+ if(kind&&qualifies()){entry(t,p,b,fn,kind);return}
+ const rank=-1;
+ const o=$('ov');o.innerHTML='<h1>'+t+'</h1><p>'+p+'</p><p class="sc">Score <b>'+score+'</b>'+(rank==0?' &mdash; new best!':'')+'</p>'+(kind?board(rank):'')+'<button id="nx">'+b+'</button>';
+ o.classList.remove('hide');$('nx').onclick=fn;
+}
+// drawing
+function hash(x,y){return ((x*73856093)^(y*19349663))>>>0}
+function pine(x,y,u,a){
+ cx.fillStyle='#2a1a10';cx.fillRect(x+u*5.2,y+u*9,u*1.6,u*3);
+ cx.fillStyle=a;
+ for(let i=0;i<3;i++){cx.beginPath();cx.moveTo(x+u*6,y+u*(.6+i*2.6));cx.lineTo(x+u*(1.8-i*.3),y+u*(5+i*2.6));cx.lineTo(x+u*(10.2+i*.3),y+u*(5+i*2.6));cx.fill()}
+}
+function man(x,y,u){
+ cx.fillStyle='#3a2a1a';cx.fillRect(x+u*3,y+u*.5,u*6,u*1.8);cx.fillRect(x+u*4,y,u*4,u*1.2);
+ cx.fillStyle='#d9b08c';cx.fillRect(x+u*4,y+u*2.2,u*4,u*2.3);
+ cx.fillStyle='#e8e8e0';cx.fillRect(x+u*3.8,y+u*3.8,u*4.4,u*2.6);
+ cx.fillStyle='#b8412f';cx.fillRect(x+u*3,y+u*6.2,u*6,u*3.6);
+ cx.fillStyle='#222';cx.fillRect(x+u*3,y+u*7.6,u*6,u*.5);
+ cx.fillStyle='#2b3a55';cx.fillRect(x+u*3.5,y+u*9.8,u*2,u*2);cx.fillRect(x+u*6.5,y+u*9.8,u*2,u*2);
+ cx.fillStyle='#e8a93c';cx.fillRect(x+u*(P.fx>0?9.2:P.fx<0?1.6:9.2),y+u*7.5,u*1.4,u*1.8);
+}
+function ape(x,y,u,stuck){
+ cx.fillStyle=stuck?bf.cs:bf.cb;
+ cx.fillRect(x+u*2.5,y+u*1,u*7,u*4);cx.fillRect(x+u*1.5,y+u*4.5,u*9,u*5);
+ cx.fillRect(x+u*.5,y+u*5,u*1.5,u*5);cx.fillRect(x+u*10,y+u*5,u*1.5,u*5);
+ cx.fillRect(x+u*3,y+u*9.5,u*2.2,u*2.5);cx.fillRect(x+u*6.8,y+u*9.5,u*2.2,u*2.5);
+ if(bf.name=='Big Paul'){cx.fillStyle='#b8412f';cx.fillRect(x+u*2,y+u*5.5,u*8,u*3.5);cx.fillStyle='#2a2a2a';cx.fillRect(x+u*2,y+u*7,u*8,u*.6)}
+ cx.fillStyle=bf.ce;cx.fillRect(x+u*4,y+u*2.4,u*1.2,u*.9);cx.fillRect(x+u*6.8,y+u*2.4,u*1.2,u*.9);
+}
+function wolf(x,y,u){
+ cx.fillStyle='#6a7078';cx.fillRect(x+u*1.5,y+u*5,u*8,u*3.5);cx.fillRect(x+u*8,y+u*3.5,u*3,u*3);
+ cx.fillRect(x+u*2,y+u*8.5,u*1.3,u*2.5);cx.fillRect(x+u*7.5,y+u*8.5,u*1.3,u*2.5);cx.fillRect(x+u*.4,y+u*4.5,u*1.6,u*1.2);
+ cx.fillStyle='#f2d34a';cx.fillRect(x+u*9.6,y+u*4,u*.8,u*.8);
+}
+function roar(){
+ P.blind=performance.now()+2500;
+ if(wolves.length<6){const r=rooms[rnd(rooms.length)];wolves.push({k:'wolf',x:r.cx,y:r.cy,hp:2,next:0,bite:0,stuck:0})}
+ say(bf.name.toUpperCase()+' ROARS and charges! A wolf answers the call.');
+}
+function drawCompass(now){
+ const r=Math.max(20,ts*.9),x=r+8,y=r+8;
+ const dx=bf.x-P.x,dy=bf.y-P.y,d=Math.hypot(dx,dy);
+ let a=Math.atan2(dy,dx);
+ if(d>20)a=now/900;else if(!bf.stuck)a+=Math.sin(now/170)*Math.min(.9,d/25);
+ cx.save();cx.globalAlpha=.85;
+ cx.fillStyle='#050a07';cx.beginPath();cx.arc(x,y,r,0,7);cx.fill();
+ cx.strokeStyle=d>20?'#555':'#8a9a86';cx.lineWidth=2;cx.stroke();
+ cx.fillStyle='#e4dcc4';cx.font=Math.round(r*.38)+'px "Special Elite",monospace';cx.textAlign='center';cx.textBaseline='middle';
+ cx.fillText('N',x,y-r*.74);cx.fillText('S',x,y+r*.74);cx.fillText('E',x+r*.76,y);cx.fillText('W',x-r*.76,y);
+ cx.translate(x,y);cx.rotate(a);
+ cx.fillStyle='#e63a2a';cx.beginPath();cx.moveTo(r*.56,0);cx.lineTo(-r*.08,-r*.13);cx.lineTo(-r*.08,r*.13);cx.fill();
+ cx.fillStyle='#9aa';cx.beginPath();cx.moveTo(-r*.46,0);cx.lineTo(-r*.08,-r*.1);cx.lineTo(-r*.08,r*.1);cx.fill();
+ cx.restore();
+}
+function toggleMap(){if(state=='play'||bigMap){bigMap=!bigMap;held=null}}
+function drawMap(now){
+ const TT=TH[site().id],big=bigMap,s=big?Math.floor(cv.width/W):3,mw=W*s,mh=H*s;
+ const x0=big?(cv.width-mw)>>1:cv.width-mw-6,y0=big?(cv.height-mh)>>1:6;
+ cx.save();cx.globalAlpha=big?.96:.72;cx.fillStyle='#050a07';cx.fillRect(x0-2,y0-2,mw+4,mh+4);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(seen[y][x]){cx.fillStyle=map[y][x]?TT.m1:TT.m2;cx.fillRect(x0+x*s,y0+y*s,s,s)}
+ for(const t of trapsOn){cx.fillStyle=t.used?'#777':'#fff';cx.fillRect(x0+t.x*s,y0+t.y*s,s,s)}
+ if(bf.stuck){cx.fillStyle='#e63a2a';cx.fillRect(x0+bf.x*s-s/2,y0+bf.y*s-s/2,s*2,s*2)}
+ if(Math.floor(now/400)%2||big){cx.fillStyle='#e8a93c';cx.fillRect(x0+P.x*s-s/2,y0+P.y*s-s/2,s*2,s*2)}
+ if(big){cx.globalAlpha=1;cx.fillStyle='#e4dcc4';cx.font='14px "Special Elite",monospace';cx.fillText('Map (paused). Gold = you, white = traps.',x0,y0-8>12?y0-8:12);cx.fillText('Tap Map to close.',x0,y0+mh+18)}
+ cx.restore();
+}
+function hitP(w,now){
+ if(w.k=='bat'){w.bite=now+1500;P.blind=now+2500;say('A bat flaps in your face! The light stutters.');return}
+ if(w.k=='skunk'){w.bite=now+4000;P.blind=now+6000;say('A skunk sprays Rob! Eyes watering, the light shrinks.');return}
+ const bear=w.k=='bear';P.hp-=bear?2:1;w.bite=now+(bear?1300:900);say(bear?'A bear mauls Rob!':'A wolf bites Rob!');
+}
+function wispStep(w,d,now){
+ if(d<=1.1){P.oil=Math.max(0,P.oil-25);w.dead=true;say('A wisp brushes Rob and drinks his lantern oil!');return}
+ if(d<10){w.x+=Math.sign(P.x-w.x);w.y+=Math.sign(P.y-w.y)}else{w.x+=rnd(3)-1;w.y+=rnd(3)-1}
+ w.x=Math.max(1,Math.min(W-2,w.x));w.y=Math.max(1,Math.min(H-2,w.y));w.next=now+420;
+}
+function skunk(x,y,u){
+ cx.fillStyle='#141414';cx.fillRect(x+u*2,y+u*6,u*7,u*3.5);cx.fillRect(x+u*8,y+u*5,u*2.5,u*3);cx.fillRect(x+u*2.5,y+u*9.5,u*1.2,u*1.5);cx.fillRect(x+u*7,y+u*9.5,u*1.2,u*1.5);
+ cx.fillStyle='#f0f0e8';cx.fillRect(x+u*3,y+u*6,u*5,u*.9);cx.fillRect(x+u*.5,y+u*2.5,u*2.2,u*5);cx.fillStyle='#141414';cx.fillRect(x+u*.5,y+u*4,u*2.2,u*3.5);
+}
+function bear(x,y,u){
+ cx.fillStyle='#4a3020';cx.fillRect(x+u*1,y+u*4.5,u*10,u*5);cx.fillRect(x+u*7.5,y+u*2.5,u*4,u*4);cx.fillRect(x+u*8,y+u*1.8,u*1.2,u*1.2);cx.fillRect(x+u*10.2,y+u*1.8,u*1.2,u*1.2);
+ cx.fillRect(x+u*1.5,y+u*9,u*2,u*3);cx.fillRect(x+u*8.5,y+u*9,u*2,u*3);cx.fillStyle='#2a1a10';cx.fillRect(x+u*10.5,y+u*4.2,u*1.5,u*1.2);
+}
+function bat(x,y,u){cx.fillStyle='#1a1418';cx.fillRect(x+u*5,y+u*5,u*2,u*2.5);cx.beginPath();cx.moveTo(x+u*5,y+u*5.5);cx.lineTo(x+u*.5,y+u*4);cx.lineTo(x+u*2.5,y+u*7);cx.lineTo(x+u*5,y+u*7);cx.fill();cx.beginPath();cx.moveTo(x+u*7,y+u*5.5);cx.lineTo(x+u*11.5,y+u*4);cx.lineTo(x+u*9.5,y+u*7);cx.lineTo(x+u*7,y+u*7);cx.fill()}
+function drawM(w,X,Y,u){({wolf,skunk,bear,bat}[w.k]||(()=>{}))(X,Y,u)}
+function glow(w,ox,oy,now){
+ const X=(w.x-ox+.5)*ts,Y=(w.y-oy+.5)*ts;if(X<-ts||Y<-ts||X>cv.width+ts||Y>cv.height+ts)return;
+ const r=ts*(.9+.15*Math.sin(now/150+w.x));const g=cx.createRadialGradient(X,Y,0,X,Y,r);
+ g.addColorStop(0,'rgba(200,245,255,.95)');g.addColorStop(.4,'rgba(110,200,255,.5)');g.addColorStop(1,'rgba(110,200,255,0)');cx.fillStyle=g;cx.beginPath();cx.arc(X,Y,r,0,7);cx.fill();
+}
+function draw(now){
+ const ox=P.x-(VW>>1),oy=P.y-(VH>>1),u=ts/12;const T=TH[site().id],sn=T.s=='snowpine';
+ cx.fillStyle='#0d1a12';cx.fillRect(0,0,cv.width,cv.height);
+ for(let j=0;j<VH;j++)for(let i=0;i<VW;i++){
+  const mx=ox+i,my=oy+j,X=i*ts,Y=j*ts;
+  if(mx<0||my<0||mx>=W||my>=H){continue}
+  const h=hash(mx,my);
+  if(map[my][mx]==0){
+   cx.fillStyle=h%5==0?T.g1:T.g2;cx.fillRect(X,Y,ts,ts);
+   if(h%7==0){cx.fillStyle=T.fl;cx.fillRect(X+(h%9)*u,Y+(h%5)*u*2,u*1.5,u*1.5)}
+   if(h%23==0){cx.fillStyle='#6b6b60';cx.fillRect(X+u*3,Y+u*7,u*3,u*2)}
+   if(mud[my][mx]){cx.fillStyle='#17140d';cx.fillRect(X+u*1.5,Y+u*3,u*9,u*6);cx.fillStyle='#2a2414';cx.fillRect(X+u*3,Y+u*4,u*4,u*2)}
+  }else{
+   cx.fillStyle=T.w;cx.fillRect(X,Y,ts,ts);
+   wallT(X,Y,u,h,T);
+   if(sn){cx.fillStyle='#e8f1f8';cx.beginPath();cx.moveTo(X+u*6,Y+u*.6);cx.lineTo(X+u*4.4,Y+u*2.6);cx.lineTo(X+u*7.6,Y+u*2.6);cx.fill()}
+  }
+ }
+ for(const t of trapsOn){const X=(t.x-ox)*ts,Y=(t.y-oy)*ts;cx.fillStyle=t.used?'#555':'#aaa';cx.fillRect(X+u*2,Y+u*6,u*8,u*1.4);cx.fillRect(X+u*3,Y+u*4.6,u*1.2,u*1.4);cx.fillRect(X+u*5.4,Y+u*4.6,u*1.2,u*1.4);cx.fillRect(X+u*7.8,Y+u*4.6,u*1.2,u*1.4)}
+ for(const q of items){
+  const X=(q.x-ox)*ts,Y=(q.y-oy)*ts;
+  cx.fillStyle=q.t=='oil'?'#e8a93c':q.t=='jerky'?'#a0522d':q.t=='trap'?'#aaa':'#d8d0b0';
+  cx.fillRect(X+u*4,Y+u*5,u*4,u*5);
+ }
+ man((P.x-ox)*ts,(P.y-oy)*ts,u);
+ const r=radius()+Math.sin(now/130)*.12;
+ const rr=Math.ceil(r);
+ for(let y=P.y-rr;y<=P.y+rr;y++)for(let x=P.x-rr;x<=P.x+rr;x++)if(x>=0&&y>=0&&x<W&&y<H&&Math.hypot(x-P.x,y-P.y)<=r)seen[y][x]=1;
+ const sx=(P.x-ox+.5)*ts,sy=(P.y-oy+.5)*ts;
+ const lit=m=>Math.hypot(m.x-P.x,m.y-P.y)<r*.95&&los(m.x,m.y,P.x,P.y);
+ if(lit(bf)){
+  if(bf.boss){const bx=(bf.x-ox)*ts,by=(bf.y-oy)*ts;ape(bx-u*1.5,by-u*3,u*1.25,bf.stuck);cx.fillStyle='#e8e8e0';for(let i=0;i<bf.hp;i++)cx.fillRect(bx+u*(2+i*3),by-u*4.2,u*2,u*.9)}
+  else ape((bf.x-ox)*ts,(bf.y-oy)*ts,u,bf.stuck);
+ }
+ for(const w of wolves)if(lit(w))drawM(w,(w.x-ox)*ts,(w.y-oy)*ts,u);
+ // darkness
+ fx.globalCompositeOperation='source-over';fx.clearRect(0,0,fog.width,fog.height);
+ fx.fillStyle='rgba(2,5,8,.965)';fx.fillRect(0,0,fog.width,fog.height);
+ fx.globalCompositeOperation='destination-out';
+ const g=fx.createRadialGradient(sx,sy,ts*.5,sx,sy,r*ts);
+ g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(.7,'rgba(0,0,0,.75)');g.addColorStop(1,'rgba(0,0,0,0)');
+ fx.fillStyle=g;fx.beginPath();fx.arc(sx,sy,r*ts,0,7);fx.fill();
+ cx.drawImage(fog,0,0);
+ // eyes in the dark
+ const eye=(m,c,range)=>{
+  if(lit(m)||dist(m,P)>range)return;
+  const X=(m.x-ox+.5)*ts,Y=(m.y-oy+.4)*ts;
+  if(X<0||Y<0||X>cv.width||Y>cv.height)return;
+  cx.fillStyle=c;cx.fillRect(X-u*1.8,Y,u*1,u*.8);cx.fillRect(X+u*.8,Y,u*1,u*.8);
+ };
+ eye(bf,bf.ce,9);for(const w of wolves){if(w.k=='wisp')glow(w,ox,oy,now);else if(w.k!='skunk')eye(w,w.k=='bear'?'#ff8a3a':w.k=='bat'?'#ff5050':'#f2d34a',w.k=='bat'?5:7)}
+ if(sn){cx.fillStyle='rgba(235,245,255,.75)';for(let i=0;i<45;i++){cx.fillRect((i*97+now*.02*(1+i%3))%cv.width,(i*53+now*.05*(1+i%4))%cv.height,2,2)}}
+ if(site().id=='swamp'){
+  cx.fillStyle='rgba(120,150,120,.10)';cx.fillRect(0,0,cv.width,cv.height);
+  for(let i=0;i<4;i++){const gx=((i*160+now*.012*(1+i))%(cv.width+200))-100,gy=cv.height*(.15+.22*i);const g2=cx.createRadialGradient(gx,gy,0,gx,gy,ts*4);g2.addColorStop(0,'rgba(170,200,170,.16)');g2.addColorStop(1,'rgba(170,200,170,0)');cx.fillStyle=g2;cx.fillRect(gx-ts*4,gy-ts*4,ts*8,ts*8)}
+ }
+ if(!bigMap)drawCompass(now);
+ drawMap(now);
+}
+function hud(){
+ $('hN').textContent=night;$('hL').textContent=lives;$('hS').textContent=score;$('hH').textContent='♥'.repeat(Math.max(P.hp,0));
+ $('hO').textContent=Math.max(0,Math.round(P.oil))+'%';$('hT').textContent=P.traps;$('hE').textContent=P.nets;
+ $('hB').classList.toggle('hide',!bf.boss);$('hBv').textContent='▮'.repeat(Math.max(bf.hp,0));
+ $('msg').textContent=msg;
+}
+function loop(now){
+ if(state=='play'&&!bigMap){update(now);}
+ if(P&&map){draw(now);hud()}
+ requestAnimationFrame(loop);
+}
+// input
+const KEYS={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],w:[0,-1],s:[0,1],a:[-1,0],d:[1,0]};
+const down=[];
+addEventListener('keydown',e=>{
+ const k=KEYS[e.key];
+ if(k){if(!down.includes(e.key))down.push(e.key);held=k;e.preventDefault()}
+ if(e.key=='t')setTrap();
+ if(e.key=='m')toggleMap();
+ if(e.key==' '||e.key=='f'){throwNet();e.preventDefault()}
+});
+addEventListener('keyup',e=>{
+ const i=down.indexOf(e.key);if(i>=0)down.splice(i,1);
+ held=down.length?KEYS[down[down.length-1]]:null;
+});
+document.querySelectorAll('#dpad button').forEach(b=>{
+ const d=b.dataset.d.split(',').map(Number);
+ b.addEventListener('pointerdown',e=>{e.preventDefault();held=d});
+ ['pointerup','pointerleave','pointercancel'].forEach(t=>b.addEventListener(t,()=>{if(held===d)held=null}));
+});
+addEventListener('keydown',e=>{
+ if(!ent)return;const k=e.key;
+ if(/^[a-z]$/i.test(k)){ini[ent.pos]=L.indexOf(k.toUpperCase());ent.pos=Math.min(ent.pos+1,2);ent.render()}
+else if(k=='Backspace'){ent.pos=Math.max(ent.pos-1,0);ent.render()}
+ else if(k=='Enter'){e.preventDefault();ent.confirm()}
+});
+$('bT').onclick=setTrap;$('bE').onclick=throwNet;$('bM').onclick=toggleMap;
+$('bS').onclick=()=>{muted=!muted;$('bS').textContent=muted?'✕':'♪';if(master)master.gain.setTargetAtTime(muted?0:.16,ac.currentTime,.05)};
+// idle backdrop so the canvas is not empty on the title screen
+P={x:0,y:0,fx:0,fy:1,hp:5,oil:100,traps:3,nets:3};
+$('hsb').innerHTML=board(-1);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
